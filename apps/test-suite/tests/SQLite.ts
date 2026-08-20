@@ -13,8 +13,8 @@ interface UserEntity {
   j: number;
 }
 
-// Collection is not immediate, so give Hermes a few passes before giving up.
-async function collectGarbage(ref: WeakRef<object>) {
+// Collection is not immediate, so run a few passes before giving up.
+async function forceGC(ref: WeakRef<object>) {
   for (let i = 0; i < 10 && ref.deref() !== undefined; i++) {
     (globalThis as { gc: () => void }).gc();
     await delayAsync(0);
@@ -311,8 +311,8 @@ INSERT INTO users (name, k, j) VALUES ('Tim Duncan', 1, 23.4);
     });
   });
 
-  nativeDescribe('Shared connections', () => {
-    // Not every Hermes build exposes `globalThis.gc()`, and nothing else can force a release.
+  describe('Shared connections', () => {
+    // Only some Hermes builds and browsers expose `globalThis.gc()`, and nothing else forces a release.
     const gcIt = typeof (globalThis as { gc?: () => void }).gc === 'function' ? it : t.xit;
 
     gcIt('should keep other instances usable after one is collected', async () => {
@@ -320,7 +320,7 @@ INSERT INTO users (name, k, j) VALUES ('Tim Duncan', 1, 23.4);
       const db2 = await SQLite.openDatabaseAsync('sharedconn.db');
       const collected = new WeakRef(db);
       db = null;
-      await collectGarbage(collected);
+      await forceGC(collected);
       expect(collected.deref()).toBeUndefined();
 
       await db2.execAsync(`
@@ -336,7 +336,7 @@ INSERT INTO users (name, k, j) VALUES ('Tim Duncan', 1, 23.4);
       let db = await SQLite.openDatabaseAsync('sharedconn2.db');
       const collected = new WeakRef(db);
       db = null;
-      await collectGarbage(collected);
+      await forceGC(collected);
       expect(collected.deref()).toBeUndefined();
 
       const db2 = await SQLite.openDatabaseAsync('sharedconn2.db');
