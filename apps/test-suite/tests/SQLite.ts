@@ -13,6 +13,14 @@ interface UserEntity {
   j: number;
 }
 
+// Collection is not immediate, so give Hermes a few passes before giving up.
+async function collectGarbage(ref: WeakRef<object>) {
+  for (let i = 0; i < 10 && ref.deref() !== undefined; i++) {
+    (globalThis as { gc: () => void }).gc();
+    await delayAsync(0);
+  }
+}
+
 export function test({ describe, expect, it, beforeAll, beforeEach, afterAll, afterEach, ...t }) {
   const nativeDescribe = process.env.EXPO_OS !== 'web' ? describe : t.xdescribe;
   const nativeIt = process.env.EXPO_OS !== 'web' ? it : t.xit;
@@ -300,6 +308,40 @@ INSERT INTO users (name, k, j) VALUES ('Tim Duncan', 1, 23.4);
       expect(results.length).toBe(1);
       await srcDb.closeAsync();
       await destDb.closeAsync();
+    });
+  });
+
+  nativeDescribe('Shared connections', () => {
+    // Not every Hermes build exposes `globalThis.gc()`, and nothing else can force a release.
+    const gcIt = typeof (globalThis as { gc?: () => void }).gc === 'function' ? it : t.xit;
+
+    gcIt('should keep other instances usable after one is collected', async () => {
+      let db = await SQLite.openDatabaseAsync('sharedconn.db');
+      const db2 = await SQLite.openDatabaseAsync('sharedconn.db');
+      const collected = new WeakRef(db);
+      db = null;
+      await collectGarbage(collected);
+      expect(collected.deref()).toBeUndefined();
+
+      await db2.execAsync(`
+DROP TABLE IF EXISTS users;
+CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY NOT NULL, name VARCHAR(64), k INT, j REAL);
+INSERT INTO users (name, k, j) VALUES ('Tim Duncan', 1, 23.4);
+`);
+      const results = await db2.getAllAsync<UserEntity>('SELECT * FROM users');
+      expect(results.length).toBe(1);
+    });
+
+    gcIt('should be able to reopen a database after its only instance is collected', async () => {
+      let db = await SQLite.openDatabaseAsync('sharedconn2.db');
+      const collected = new WeakRef(db);
+      db = null;
+      await collectGarbage(collected);
+      expect(collected.deref()).toBeUndefined();
+
+      const db2 = await SQLite.openDatabaseAsync('sharedconn2.db');
+      const row = await db2.getFirstAsync<{ value: number }>('SELECT 1 as value');
+      expect(row.value).toBe(1);
     });
   });
 
